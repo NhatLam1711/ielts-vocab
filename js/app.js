@@ -17,9 +17,9 @@
   const POS_OPTIONS = ['n', 'v', 'adj', 'adv', 'prep', 'phrasal v', 'n. phr', 'v. phr', 'idiom', 'collocation', 'other'];
   const CUSTOM_TOPIC = { id: 'custom', name: 'Từ của tôi', group: 0, skills: 'Tự thêm' };
   const GROUP_INFO = {
-    1: { label: 'Nhóm 1 — Ưu tiên cao', chip: 'Học trước', cls: 'g1' },
-    2: { label: 'Nhóm 2 — Ưu tiên trung bình', chip: 'Học sau', cls: 'g2' },
-    0: { label: 'Từ tự thêm', chip: 'Của bạn', cls: 'g0' },
+    1: { label: 'Ưu tiên cao', chip: 'Học trước', cls: 'g1' },
+    2: { label: 'Ưu tiên vừa', chip: 'Học sau', cls: 'g2' },
+    0: { label: 'Từ của bạn', chip: 'Của bạn', cls: 'g0' },
   };
 
   // ------------------------------------------------------------------ utils
@@ -276,19 +276,23 @@
 
   function currentId() { return session.queue[session.pos]; }
 
+  // Space / bấm thẻ: lật qua lật lại. Lần lật đầu tiên hiện 2 nút Chưa thuộc / Đã thuộc.
   function flip() {
-    if (!session || session.done || session.flipped) return;
-    session.flipped = true;
+    if (!session || session.done || session.mode !== 'flash') return;
+    session.flipped = !session.flipped;
     const card = $('.card');
-    if (card) card.classList.add('flipped');
-    const actions = $('#session-actions');
-    if (actions) actions.innerHTML = answerButtons();
-    const w = getWord(currentId());
-    if (state.settings.autoSpeak && session.dirs[w.id] === 'vi-en') speak(w.word);
+    if (card) card.classList.toggle('flipped', session.flipped);
+    if (session.flipped && !session.revealed) {
+      session.revealed = true;
+      const actions = $('#session-actions');
+      if (actions) actions.innerHTML = answerButtons();
+      const w = getWord(currentId());
+      if (state.settings.autoSpeak && session.dirs[w.id] === 'vi-en') speak(w.word);
+    }
   }
 
   function answer(knew) {
-    if (!session || session.done || !session.flipped) return;
+    if (!session || session.done || !session.revealed) return;
     const id = currentId();
     const w = getWord(id);
     grade(w, knew);
@@ -303,6 +307,7 @@
     save();
     session.pos++;
     session.flipped = false;
+    session.revealed = false;
     if (session.pos >= session.queue.length) session.done = true;
     render();
   }
@@ -313,27 +318,21 @@
   }
 
   function cardFaces(w, dir) {
-    const topic = TOPIC_BY_ID[w.topic];
-    const st = session.startStatus[w.id] || 'new';
-    const tagText = { new: 'Từ mới', learning: 'Chưa thuộc', known: 'Ôn tập' }[st];
-    const tag = `<span class="tag ${st}">${tagText}</span>`;
-    const speakBtn = `<button class="icon-btn speak" data-action="speak" data-text="${esc(w.word)}" title="Phát âm (phím S)">🔊</button>`;
+    const speakBtn = `<button class="icon-btn speak" data-action="speak" data-text="${esc(w.word)}" title="Phát âm (S)">🔊</button>`;
     const wordBlock = `<div class="c-word">${esc(w.word)}</div>
       <div class="c-meta">${w.pos ? `<span class="pos">${esc(w.pos)}</span>` : ''}${w.ipa ? `<span class="ipa">/${esc(w.ipa)}/</span>` : ''}</div>`;
     const meaning = `<div class="c-meaning">${esc(w.meaning)}</div>`;
-    const extra = `${w.definition ? `<div class="c-def">${esc(w.definition)}</div>` : ''}
-      ${w.example ? `<div class="c-example">“${highlight(w.example, w.word)}”</div>` : ''}
-      <div class="c-topic">Chủ đề: ${esc(topic ? topic.name : '')}</div>`;
+    const example = w.example ? `<div class="c-example">“${highlight(w.example, w.word)}”</div>` : '';
     if (dir === 'vi-en') {
-      return { front: tag + meaning + `<div class="c-topic">Từ tiếng Anh là gì?</div>`, back: tag + speakBtn + meaning + '<hr>' + wordBlock + extra };
+      return { front: meaning, back: speakBtn + wordBlock + '<hr>' + meaning + example };
     }
-    return { front: tag + speakBtn + wordBlock, back: tag + speakBtn + wordBlock + '<hr>' + meaning + extra };
+    return { front: speakBtn + wordBlock, back: speakBtn + wordBlock + '<hr>' + meaning + example };
   }
 
   function answerButtons() {
     return `<div class="answer-row">
-      <button class="btn btn-red" data-action="answer" data-knew="0">Chưa thuộc <small><kbd>1</kbd> hoặc <kbd>←</kbd></small></button>
-      <button class="btn btn-green" data-action="answer" data-knew="1">Đã thuộc <small><kbd>2</kbd> hoặc <kbd>→</kbd></small></button>
+      <button class="btn btn-soft-red" data-action="answer" data-knew="0">Chưa thuộc <kbd>1</kbd></button>
+      <button class="btn btn-soft-green" data-action="answer" data-knew="1">Đã thuộc <kbd>2</kbd></button>
     </div>`;
   }
 
@@ -343,8 +342,7 @@
         <button class="icon-btn" data-action="end-session" title="Thoát (Esc)">✕</button>
         <div class="bar"><i style="width:${pct}%"></i></div>
         <span class="session-count">${Math.min(done + 1, total)}/${total}</span>
-      </div>
-      <div class="session-title">${esc(session.title)}</div>`;
+      </div>`;
   }
 
   function renderSession(app) {
@@ -354,47 +352,37 @@
     const w = getWord(id);
     const dir = session.dirs[id];
     const f = cardFaces(w, dir);
-    const pct = Math.round((session.pos / session.queue.length) * 100);
     app.innerHTML = `<div class="session">
-      <div class="session-top">
-        <button class="icon-btn" data-action="end-session" title="Thoát (Esc)">✕</button>
-        <div class="bar"><i style="width:${pct}%"></i></div>
-        <span class="session-count">${session.pos + 1}/${session.queue.length}</span>
-      </div>
-      <div class="session-title">${esc(session.title)}</div>
+      ${sessionTop(session.pos, session.queue.length)}
       <div class="card-wrap">
-        <div class="card" data-action="flip">
+        <div class="card ${session.flipped ? 'flipped' : ''}" data-action="flip">
           <div class="face front">${f.front}</div>
           <div class="face back">${f.back}</div>
         </div>
       </div>
       <div id="session-actions">
-        <div class="flip-row"><button class="btn btn-primary" data-action="flip">Lật thẻ <small><kbd>Space</kbd></small></button></div>
-        <div class="hint">Hãy tự nhớ nghĩa trước khi lật thẻ.</div>
+        ${session.revealed ? answerButtons() : `<button class="btn btn-primary btn-xl btn-block" data-action="flip">Lật thẻ <kbd>Space</kbd></button>`}
       </div>
     </div>`;
-    if (state.settings.autoSpeak && dir === 'en-vi') speak(w.word);
+    if (state.settings.autoSpeak && dir === 'en-vi' && !session.revealed) speak(w.word);
   }
 
   function renderSummary(app) {
-    let known = 0, learning = 0, fresh = 0;
+    let known = 0;
     const missed = [];
     for (const id of session.unique) {
-      const st = state.progress[id]?.status;
-      if (st === 'known') known++; else { learning++; missed.push(id); }
-      if (session.startStatus[id] === 'new') fresh++;
+      if (state.progress[id]?.status === 'known') known++; else missed.push(id);
     }
-    app.innerHTML = `<div class="session"><div class="panel summary">
+    app.innerHTML = `<div class="session"><div class="card-box summary">
       <div class="big">🎉</div>
-      <h2>Hoàn thành phiên học!</h2>
-      <p class="muted">${session.unique.length} từ · ${fresh} từ mới · chuỗi ${currentStreak()} ngày liên tiếp</p>
+      <h2>Hoàn thành!</h2>
       <div class="summary-grid">
-        <div class="stat green"><div class="v">${known}</div><div class="l">Đã thuộc</div></div>
-        <div class="stat red"><div class="v">${learning}</div><div class="l">Chưa thuộc — sẽ ôn lại ngày mai</div></div>
+        <div><div class="v green">${known}</div><div class="l">Đã thuộc</div></div>
+        <div><div class="v red">${missed.length}</div><div class="l">Chưa thuộc</div></div>
       </div>
-      <div class="btn-row" style="justify-content:center">
-        ${missed.length ? `<button class="btn" data-action="retry-missed" data-mode="${session.mode}" data-ids="${esc(missed.join('\n'))}">Luyện lại ${missed.length} từ chưa thuộc</button>` : ''}
-        <button class="btn btn-primary" data-action="end-session">Về trang chính</button>
+      <div class="summary-actions">
+        ${missed.length ? `<button class="btn" data-action="retry-missed" data-mode="${session.mode}" data-ids="${esc(missed.join('\n'))}">Luyện lại ${missed.length} từ sai</button>` : ''}
+        <button class="btn btn-primary" data-action="end-session">Xong <kbd>Enter</kbd></button>
       </div>
     </div></div>`;
   }
@@ -683,12 +671,18 @@
   }
 
   // ------------------------------------------------------------------ view: Hôm nay
+  function modeSwitch() {
+    const mode = state.settings.studyMode === 'flash' ? 'flash' : 'game';
+    return `<div class="seg">
+        <button class="${mode === 'game' ? 'on' : ''}" data-action="set-mode" data-mode="game">🎮 Game</button>
+        <button class="${mode === 'flash' ? 'on' : ''}" data-action="set-mode" data-mode="flash">🃏 Lật thẻ</button>
+      </div>`;
+  }
+
   function viewToday(app) {
     const t = today();
     const c = counts();
     const due = dueWords();
-    const dueLearning = due.filter((w) => state.progress[w.id].status === 'learning').length;
-    const dueKnown = due.length - dueLearning;
     const pool = newWordsPool();
     const newLeft = Math.min(Math.max(0, state.settings.newPerDay - state.daily.newCount), pool.length);
     const total = due.length + newLeft;
@@ -698,57 +692,40 @@
     const builtinLearning = BUILTIN.filter((w) => state.progress[w.id]?.status === 'learning').length;
     const kPct = (builtinKnown / BUILTIN.length) * 100;
     const lPct = (builtinLearning / BUILTIN.length) * 100;
-    const nextTopic = pool[0] ? TOPIC_BY_ID[pool[0].topic] : null;
 
-    const hero = total > 0
-      ? `<div><h1>Hôm nay bạn có ${total} từ</h1>
-           <p>${dueLearning} từ chưa thuộc · ${dueKnown} từ cần ôn · ${newLeft} từ mới</p>
-           <div class="hero-meta">
-             ${nextTopic && newLeft ? `<span>Từ mới thuộc chủ đề: ${esc(nextTopic.name)}</span>` : ''}
-             <span>Game: ~${total * gameStages().length + newLeft} câu · khoảng ${Math.max(1, Math.round((total * gameStages().length + newLeft) * 7 / 60))} phút</span>
-           </div></div>
-         <div class="hero-actions">
-           <button class="btn btn-lg" data-action="start-daily" data-mode="game">🎮 Học bằng game</button>
-           <button class="btn btn-lg btn-outline-light" data-action="start-daily" data-mode="flash">🃏 Lật thẻ nhanh</button>
-         </div>`
-      : `<div><h1>Bạn đã hoàn thành bài hôm nay 🎉</h1>
-           <p>${dueTomorrow} từ sẽ cần ôn vào ngày mai. Muốn học thêm?</p></div>
-         <div class="btn-row">
-           ${pool.length ? `<button class="btn" data-action="more-new">Học thêm 10 từ mới</button>` : ''}
-           ${c.learning ? `<button class="btn" data-action="cram-learning">Luyện từ chưa thuộc</button>` : ''}
-         </div>`;
+    const main = total > 0
+      ? `<div class="today-num">${total}</div>
+         <div class="today-sub">từ cần học hôm nay</div>
+         <div class="today-break">${[due.length ? `${due.length} ôn lại` : '', newLeft ? `${newLeft} từ mới` : ''].filter(Boolean).join(' · ')}</div>
+         <button class="btn btn-primary btn-xl" data-action="start-daily">Bắt đầu</button>`
+      : `<div class="today-num done">✓</div>
+         <div class="today-sub">Đã xong bài hôm nay</div>
+         <div class="today-break">Ngày mai ôn ${dueTomorrow} từ</div>`;
+
+    const tiles = [
+      pool.length ? `<button class="tile" data-action="more-new"><span class="tile-ic">✨</span><span class="tile-t">10 từ mới</span></button>` : '',
+      c.learning ? `<button class="tile" data-action="cram-learning"><span class="tile-ic">📕</span><span class="tile-t">Từ chưa thuộc</span><span class="tile-n">${c.learning}</span></button>` : '',
+      c.known ? `<button class="tile" data-action="review-known"><span class="tile-ic">🔁</span><span class="tile-t">Ôn từ đã thuộc</span><span class="tile-n">${Math.min(20, c.known)}</span></button>` : '',
+    ].filter(Boolean).join('');
 
     app.innerHTML = `
-      <div class="hero">${hero}</div>
-      <div class="stats">
-        <div class="stat amber"><div class="v">🔥 ${currentStreak()}</div><div class="l">Ngày học liên tiếp</div></div>
-        <div class="stat"><div class="v">${state.daily.newCount}<span class="muted small">/${state.settings.newPerDay}</span></div><div class="l">Từ mới hôm nay</div></div>
-        <a class="stat red" href="#/learning"><div class="v">${c.learning}</div><div class="l">Chưa thuộc</div></a>
-        <a class="stat green" href="#/known"><div class="v">${c.known}</div><div class="l">Đã thuộc</div></a>
-      </div>
-      <div class="panel">
-        <h2>Tiến độ bộ từ IELTS (${BUILTIN.length} từ)</h2>
-        <div class="bar" style="height:12px"><i class="k" style="width:${kPct}%"></i><i class="l" style="width:${lPct}%"></i></div>
-        <p class="small muted" style="margin:8px 0 0">
-          <b style="color:var(--green)">${builtinKnown}</b> đã thuộc ·
-          <b style="color:var(--amber)">${builtinLearning}</b> chưa thuộc ·
-          ${BUILTIN.length - builtinKnown - builtinLearning} chưa học.
-          ${pool.length && state.settings.newPerDay ? `Với ${state.settings.newPerDay} từ/ngày, bạn học hết phần còn lại sau khoảng <b>${Math.ceil(pool.length / state.settings.newPerDay)} ngày</b>.` : ''}
-        </p>
-      </div>
-      <div class="panel">
-        <h2>Cách học hiệu quả</h2>
-        <ul class="small muted" style="margin:0;padding-left:18px">
-          <li><b>Học bằng game</b>: mỗi từ gặp 3–4 lần (trắc nghiệm → đọc định nghĩa tiếng Anh → nghe rồi viết → viết lại từ). Đúng hết các lần mới tính là <b>Đã thuộc</b>.</li>
-          <li><b>Lật thẻ</b>: nhìn thẻ → <b>tự nói nghĩa (hoặc đọc to từ)</b> → rồi mới lật. Hợp để ôn nhanh.</li>
-          <li>Chỉ bấm <b>Đã thuộc</b> khi nhớ ra ngay, không phải đoán.</li>
-          <li>Từ <b>Chưa thuộc</b> được ôn lại mỗi ngày. Từ <b>Đã thuộc</b> vẫn được ôn lại sau 1 → 3 → 7 → 14 → 30 → 60 ngày để nhớ lâu.</li>
-          <li>Học đều mỗi ngày hiệu quả hơn học dồn: hãy ôn hết số thẻ cần ôn trước khi học thêm từ mới.</li>
-        </ul>
+      <section class="card-box today">
+        <div class="today-top">${modeSwitch()}<span class="streak" title="Số ngày học liên tiếp">🔥 ${currentStreak()}</span></div>
+        ${main}
+      </section>
+      ${tiles ? `<h2 class="sec-title">Luyện thêm</h2><div class="tiles">${tiles}</div>` : ''}
+      <h2 class="sec-title">Tiến độ</h2>
+      <div class="card-box">
+        <div class="bar thick"><i class="k" style="width:${kPct}%"></i><i class="l" style="width:${lPct}%"></i></div>
+        <div class="legend">
+          <span><i class="dot known"></i>${builtinKnown} đã thuộc</span>
+          <span><i class="dot learning"></i>${builtinLearning} chưa thuộc</span>
+          <span class="muted">${BUILTIN.length} từ</span>
+        </div>
       </div>`;
   }
 
-  // ------------------------------------------------------------------ view: danh sách Chưa thuộc / Đã thuộc
+  // ------------------------------------------------------------------ view: Sổ từ (Chưa thuộc / Đã thuộc)
   const listFilter = { learning: { q: '', topic: '', limit: LIST_PAGE }, known: { q: '', topic: '', limit: LIST_PAGE } };
 
   function listWords(kind) {
@@ -771,19 +748,17 @@
 
   function viewList(app, kind) {
     const f = listFilter[kind];
-    const isLearning = kind === 'learning';
+    const c = counts();
     const used = new Set(allWords().filter((w) => statusOf(w) === kind).map((w) => w.topic));
     app.innerHTML = `
-      <div class="page-head">
-        <h1>${isLearning ? '📕 Từ chưa thuộc' : '✅ Từ đã thuộc'}</h1>
-        <p>${isLearning
-          ? 'Những từ bạn chưa nhớ. Chúng xuất hiện mỗi ngày trong bài học cho tới khi bạn bấm "Đã thuộc".'
-          : 'Những từ bạn đã nhớ. App vẫn nhắc ôn lại theo khoảng cách tăng dần, quên sẽ quay về mục Chưa thuộc.'}</p>
+      <div class="tabs">
+        <a href="#/learning" class="${kind === 'learning' ? 'on' : ''}">Chưa thuộc <em>${c.learning}</em></a>
+        <a href="#/known" class="${kind === 'known' ? 'on' : ''}">Đã thuộc <em>${c.known}</em></a>
       </div>
       <div class="toolbar">
-        <input class="input search" data-input="list-q" data-kind="${kind}" placeholder="Tìm từ hoặc nghĩa..." value="${esc(f.q)}">
+        <input class="input search" data-input="list-q" data-kind="${kind}" placeholder="Tìm từ hoặc nghĩa" value="${esc(f.q)}">
         <select class="input" data-change="list-topic" data-kind="${kind}">${topicOptions(f.topic, { includeAll: true, onlyUsed: used })}</select>
-        <button class="btn btn-primary" data-action="cram-list" data-kind="${kind}">▶ Ôn các từ này</button>
+        <button class="btn btn-primary" data-action="cram-list" data-kind="${kind}">▶ Ôn</button>
       </div>
       <div id="list-body"></div>`;
     renderListBody(kind);
@@ -796,41 +771,32 @@
     const words = listWords(kind);
     if (!words.length) {
       const anyAtAll = allWords().some((w) => statusOf(w) === kind);
-      body.innerHTML = `<div class="empty">${anyAtAll ? 'Không tìm thấy từ phù hợp.' : (kind === 'learning'
-        ? 'Chưa có từ nào. Hãy bắt đầu bài học hôm nay hoặc thêm từ của bạn.'
-        : 'Chưa có từ nào. Bấm "Đã thuộc" trong lúc học để đưa từ vào đây.')}</div>`;
+      body.innerHTML = `<div class="empty">${anyAtAll ? 'Không tìm thấy' : 'Chưa có từ nào'}</div>`;
       return;
     }
     const shown = words.slice(0, f.limit);
-    body.innerHTML = `<p class="small muted" style="margin:0 0 8px">${words.length} từ</p>
-      <div class="list">${shown.map((w) => listRow(w, kind)).join('')}</div>
+    body.innerHTML = `<div class="list">${shown.map((w) => listRow(w, kind)).join('')}</div>
       ${words.length > shown.length ? `<div class="more"><button class="btn" data-action="list-more" data-kind="${kind}">Xem thêm (${words.length - shown.length})</button></div>` : ''}`;
   }
 
   function listRow(w, kind) {
-    const p = state.progress[w.id];
-    const topic = TOPIC_BY_ID[w.topic];
-    const isCustom = !!w.custom;
     return `<div class="row">
       <div class="row-main">
         <div class="row-word">
           <b>${esc(w.word)}</b>
-          ${w.pos ? `<span class="pos">${esc(w.pos)}</span>` : ''}
           ${w.ipa ? `<span class="ipa">/${esc(w.ipa)}/</span>` : ''}
           <button class="icon-btn" data-action="speak" data-text="${esc(w.word)}" title="Phát âm">🔊</button>
         </div>
         <div class="row-mean">${esc(w.meaning)}</div>
-        ${w.example ? `<div class="row-ex">“${highlight(w.example, w.word)}”</div>` : ''}
-        <div class="row-sub">${esc(topic ? topic.name : '')} · ${dueLabel(p.due)}${p.lapses ? ` · đã quên ${p.lapses} lần` : ''}</div>
+        ${w.example ? `<div class="row-ex">${highlight(w.example, w.word)}</div>` : ''}
       </div>
       <div class="row-actions">
         ${kind === 'learning'
-          ? `<button class="btn btn-sm" data-action="move" data-id="${esc(w.id)}" data-to="known">→ Đã thuộc</button>`
-          : `<button class="btn btn-sm" data-action="move" data-id="${esc(w.id)}" data-to="learning">→ Chưa thuộc</button>`}
-        ${isCustom
-          ? `<a class="btn btn-sm btn-ghost" href="#/add?edit=${encodeURIComponent(w.id)}" title="Sửa">✏️</a>
-             <button class="btn btn-sm btn-ghost" data-action="delete-custom" data-id="${esc(w.id)}" title="Xóa">🗑️</button>`
-          : `<button class="btn btn-sm btn-ghost" data-action="reset-word" data-id="${esc(w.id)}" title="Bỏ khỏi danh sách (về trạng thái chưa học)">↺</button>`}
+          ? `<button class="btn btn-sm" data-action="move" data-id="${esc(w.id)}" data-to="known" title="Chuyển sang Đã thuộc">✓ Thuộc</button>`
+          : `<button class="btn btn-sm" data-action="move" data-id="${esc(w.id)}" data-to="learning" title="Chuyển về Chưa thuộc">↩ Quên</button>`}
+        ${w.custom
+          ? `<a class="icon-btn" href="#/add?edit=${encodeURIComponent(w.id)}" title="Sửa">✏️</a>`
+          : `<button class="icon-btn muted" data-action="reset-word" data-id="${esc(w.id)}" title="Bỏ khỏi danh sách">↺</button>`}
       </div>
     </div>`;
   }
@@ -847,19 +813,15 @@
 
   function viewTopics(app) {
     const off = new Set(state.settings.disabledTopics);
-    const groups = [1, 2];
     const customStats = topicStats('custom');
-    let html = `<div class="page-head"><h1>🗂️ Chủ đề</h1>
-      <p>Từ mới mỗi ngày được lấy lần lượt theo thứ tự ưu tiên: hết Nhóm 1 mới sang Nhóm 2. Bỏ chọn "Học mỗi ngày" để tạm bỏ qua một chủ đề.</p></div>`;
-    for (const g of groups) {
-      const info = GROUP_INFO[g];
-      html += `<div class="group-head"><h2>${info.label}</h2><span class="chip ${info.cls}">${info.chip}</span></div><div class="topic-grid">`;
+    let html = '';
+    for (const g of [1, 2]) {
+      html += `<h2 class="sec-title">${GROUP_INFO[g].label}</h2><div class="topic-grid">`;
       for (const t of TOPICS.filter((x) => x.group === g)) html += topicCard(t, topicStats(t.id), off.has(t.id));
       html += `</div>`;
     }
     if (customStats.total) {
-      html += `<div class="group-head"><h2>${GROUP_INFO[0].label}</h2><span class="chip g0">${GROUP_INFO[0].chip}</span></div>
-        <div class="topic-grid">${topicCard(CUSTOM_TOPIC, customStats, false, true)}</div>`;
+      html += `<h2 class="sec-title">${GROUP_INFO[0].label}</h2><div class="topic-grid">${topicCard(CUSTOM_TOPIC, customStats, false, true)}</div>`;
     }
     app.innerHTML = html;
   }
@@ -870,19 +832,21 @@
     const isOpen = openTopic === t.id;
     return `<div class="topic ${isOff ? 'off' : ''}">
       <div class="topic-top">
-        <div><h3>${esc(t.name)}</h3><div class="skills">${esc(t.skills)}</div></div>
-        ${isCustom ? '' : `<label class="switch"><input type="checkbox" data-change="toggle-topic" data-id="${esc(t.id)}" ${isOff ? '' : 'checked'}> Học mỗi ngày</label>`}
+        <h3>${esc(t.name)}</h3>
+        ${isCustom ? '' : `<label class="switch" title="Lấy từ mới chủ đề này vào bài hằng ngày"><input type="checkbox" data-change="toggle-topic" data-id="${esc(t.id)}" ${isOff ? '' : 'checked'}><span class="sw"></span></label>`}
       </div>
-      <div class="counts"><span><b>${s.total}</b> từ</span><span style="color:var(--green)"><b>${s.known}</b> đã thuộc</span><span style="color:var(--amber)"><b>${s.learning}</b> chưa thuộc</span><span><b>${s.fresh}</b> mới</span></div>
       <div class="bar"><i class="k" style="width:${kPct}%"></i><i class="l" style="width:${lPct}%"></i></div>
-      <div class="actions">
-        <button class="btn btn-sm btn-primary" data-action="study-topic" data-id="${esc(t.id)}" ${s.fresh + s.learning ? '' : 'disabled'}>▶ Học chủ đề</button>
-        <button class="btn btn-sm" data-action="review-topic" data-id="${esc(t.id)}" ${s.known + s.learning ? '' : 'disabled'}>Ôn lại</button>
-        <button class="btn btn-sm btn-ghost" data-action="open-topic" data-id="${esc(t.id)}">${isOpen ? 'Ẩn danh sách ▲' : 'Xem từ ▼'}</button>
+      <div class="topic-foot">
+        <span class="muted small">${s.known}/${s.total}</span>
+        <div class="actions">
+          <button class="btn btn-sm btn-primary" data-action="study-topic" data-id="${esc(t.id)}" ${s.fresh + s.learning ? '' : 'disabled'}>Học</button>
+          <button class="btn btn-sm" data-action="review-topic" data-id="${esc(t.id)}" ${s.known + s.learning ? '' : 'disabled'}>Ôn</button>
+          <button class="icon-btn" data-action="open-topic" data-id="${esc(t.id)}" title="Xem từ">${isOpen ? '▲' : '▼'}</button>
+        </div>
       </div>
       ${isOpen ? `<div class="topic-words">${s.words.map((w) => {
         const st = statusOf(w);
-        return `<div class="tw"><span class="dot ${st}" title="${{ new: 'Chưa học', learning: 'Chưa thuộc', known: 'Đã thuộc' }[st]}"></span>
+        return `<div class="tw"><span class="dot ${st}"></span>
           <span class="w">${esc(w.word)}</span><span class="m">${esc(w.meaning)}</span>
           <button class="icon-btn" data-action="speak" data-text="${esc(w.word)}">🔊</button>
           ${st === 'new' ? `<button class="btn btn-sm btn-ghost" data-action="move" data-id="${esc(w.id)}" data-to="known" title="Tôi đã biết từ này">Đã biết</button>` : ''}
@@ -898,58 +862,49 @@
     const w = editing || { word: '', pos: '', ipa: '', meaning: '', definition: '', example: '', topic: 'custom' };
     const customs = state.custom.slice().reverse();
     app.innerHTML = `
-      <div class="page-head"><h1>${editing ? '✏️ Sửa từ' : '➕ Thêm từ vựng của bạn'}</h1>
-        <p>Từ mới thêm vào sẽ nằm trong mục <b>Chưa thuộc</b> và xuất hiện ngay trong bài học hôm nay.</p></div>
-      <form class="panel" id="word-form" autocomplete="off">
+      <form class="card-box" id="word-form" autocomplete="off">
+        <h2 class="box-title">${editing ? 'Sửa từ' : 'Thêm từ mới'}</h2>
         <input type="hidden" name="editId" value="${esc(editing ? editing.id : '')}">
         <div class="form-grid">
-          <div class="field"><label>Từ / cụm từ tiếng Anh <span class="req">*</span></label>
-            <input class="input" name="word" required value="${esc(w.word)}" placeholder="vd: sustainable"></div>
-          <div class="field"><label>Nghĩa tiếng Việt <span class="req">*</span></label>
-            <input class="input" name="meaning" required value="${esc(w.meaning)}" placeholder="vd: bền vững"></div>
-          <div class="field"><label>Từ loại</label>
-            <select class="input" name="pos"><option value="">—</option>${POS_OPTIONS.map((p) => `<option ${p === w.pos ? 'selected' : ''}>${p}</option>`).join('')}</select></div>
-          <div class="field"><label>Phiên âm (không bắt buộc)</label>
-            <input class="input" name="ipa" value="${esc(w.ipa)}" placeholder="vd: səˈsteɪ.nə.bəl"></div>
-          <div class="field full"><label>Câu ví dụ (nên có — dùng cho bài điền từ trong game)</label>
-            <input class="input" name="example" value="${esc(w.example)}" placeholder="vd: We need more sustainable energy sources."></div>
-          <div class="field full"><label>Định nghĩa tiếng Anh (nên có — dùng cho bài "đọc định nghĩa chọn từ")</label>
-            <input class="input" name="definition" value="${esc(w.definition || '')}" placeholder="vd: able to continue for a long time without harming the environment"></div>
-          <div class="field"><label>Chủ đề</label>
-            <select class="input" name="topic">${topicOptions(w.topic)}</select></div>
+          <input class="input" name="word" required value="${esc(w.word)}" placeholder="Từ tiếng Anh *">
+          <input class="input" name="meaning" required value="${esc(w.meaning)}" placeholder="Nghĩa tiếng Việt *">
         </div>
-        <div class="btn-row" style="margin-top:16px">
-          <button class="btn btn-primary" type="submit">${editing ? 'Lưu thay đổi' : 'Thêm từ'}</button>
-          ${editing ? `<a class="btn" href="#/add">Hủy</a>` : ''}
+        <details class="more-fields" ${editing ? 'open' : ''}>
+          <summary>Thêm chi tiết</summary>
+          <div class="form-grid">
+            <select class="input" name="pos" title="Từ loại"><option value="">Từ loại</option>${POS_OPTIONS.map((p) => `<option ${p === w.pos ? 'selected' : ''}>${p}</option>`).join('')}</select>
+            <input class="input" name="ipa" value="${esc(w.ipa)}" placeholder="Phiên âm">
+            <input class="input full" name="example" value="${esc(w.example)}" placeholder="Câu ví dụ">
+            <input class="input full" name="definition" value="${esc(w.definition || '')}" placeholder="Định nghĩa tiếng Anh">
+            <select class="input" name="topic" title="Chủ đề">${topicOptions(w.topic)}</select>
+          </div>
+        </details>
+        <div class="btn-row">
+          <button class="btn btn-primary" type="submit">${editing ? 'Lưu' : 'Thêm'}</button>
+          ${editing ? `<a class="btn" href="#/add">Hủy</a>
+            <button class="btn btn-ghost btn-danger-text" type="button" data-action="delete-custom" data-id="${esc(editing.id)}">Xóa từ</button>` : ''}
         </div>
       </form>
 
-      ${editing ? '' : `<div class="panel">
-        <h2>Thêm nhiều từ cùng lúc</h2>
-        <p class="small muted" style="margin-top:0">Mỗi dòng một từ, ngăn cách bằng dấu <b>|</b>. Các dạng được hỗ trợ:<br>
-          <code>từ | nghĩa</code> &nbsp;·&nbsp; <code>từ | từ loại | nghĩa</code> &nbsp;·&nbsp; <code>từ | từ loại | phiên âm | nghĩa</code></p>
-        <textarea class="input" id="bulk-text" style="width:100%" placeholder="sustainable | adj | bền vững&#10;deforestation | n | nạn phá rừng&#10;carbon footprint | lượng khí thải carbon"></textarea>
-        <div class="btn-row" style="margin-top:10px">
+      ${editing ? '' : `<details class="card-box fold">
+        <summary>Thêm nhiều từ cùng lúc</summary>
+        <p class="small muted">Mỗi dòng: <code>từ | nghĩa</code> hoặc <code>từ | từ loại | nghĩa</code></p>
+        <textarea class="input" id="bulk-text" placeholder="sustainable | adj | bền vững&#10;carbon footprint | lượng khí thải carbon"></textarea>
+        <div class="btn-row">
           <select class="input" id="bulk-topic">${topicOptions('custom')}</select>
           <button class="btn btn-primary" data-action="bulk-add">Thêm tất cả</button>
         </div>
-      </div>`}
+      </details>`}
 
-      <div class="panel">
-        <h2>Từ bạn đã thêm (${customs.length})</h2>
-        ${customs.length ? `<div class="list">${customs.map((cw) => {
-          const st = statusOf(cw);
-          return `<div class="row"><div class="row-main">
-              <div class="row-word"><b>${esc(cw.word)}</b>${cw.pos ? `<span class="pos">${esc(cw.pos)}</span>` : ''}${cw.ipa ? `<span class="ipa">/${esc(cw.ipa)}/</span>` : ''}</div>
-              <div class="row-mean">${esc(cw.meaning)}</div>
-              <div class="row-sub">${esc(TOPIC_BY_ID[cw.topic]?.name || '')} · ${st === 'known' ? 'Đã thuộc' : 'Chưa thuộc'}</div>
-            </div>
-            <div class="row-actions">
-              <a class="btn btn-sm btn-ghost" href="#/add?edit=${encodeURIComponent(cw.id)}">✏️ Sửa</a>
-              <button class="btn btn-sm btn-ghost btn-danger-text" data-action="delete-custom" data-id="${esc(cw.id)}">🗑️ Xóa</button>
-            </div></div>`;
-        }).join('')}</div>` : `<div class="empty">Chưa có từ nào. Gợi ý: thêm các từ bạn gặp khi luyện đề Reading/Listening.</div>`}
-      </div>`;
+      ${customs.length ? `<h2 class="sec-title">Từ của bạn · ${customs.length}</h2>
+        <div class="list">${customs.map((cw) => `<div class="row"><div class="row-main">
+            <div class="row-word"><b>${esc(cw.word)}</b><span class="dot ${statusOf(cw)}"></span></div>
+            <div class="row-mean">${esc(cw.meaning)}</div>
+          </div>
+          <div class="row-actions">
+            <a class="icon-btn" href="#/add?edit=${encodeURIComponent(cw.id)}" title="Sửa">✏️</a>
+            <button class="icon-btn" data-action="delete-custom" data-id="${esc(cw.id)}" title="Xóa">🗑️</button>
+          </div></div>`).join('')}</div>` : ''}`;
   }
 
   function findDuplicate(word, exceptId) {
@@ -974,15 +929,15 @@
       if (!w) return;
       Object.assign(w, { word: data.word.trim(), pos: data.pos, ipa: data.ipa.trim().replace(/^\/|\/$/g, ''), meaning: data.meaning.trim(), definition: data.definition.trim(), example: data.example.trim(), topic: data.topic });
       save(); rebuildIndex();
-      toast('Đã lưu thay đổi.');
+      toast('Đã lưu.');
       location.hash = '#/add';
       return;
     }
     const dup = findDuplicate(data.word);
-    if (dup && !confirm(`"${dup.word}" đã có trong bộ từ (nghĩa: ${dup.meaning}). Vẫn thêm?`)) return;
+    if (dup && !confirm(`"${dup.word}" đã có (nghĩa: ${dup.meaning}). Vẫn thêm?`)) return;
     addCustomWord(data);
     save(); rebuildIndex();
-    toast(`Đã thêm "${data.word.trim()}" vào mục Chưa thuộc.`);
+    toast(`Đã thêm "${data.word.trim()}"`);
     render();
     setTimeout(() => { const i = $('#word-form [name=word]'); if (i) i.focus(); }, 0);
   }
@@ -1005,50 +960,33 @@
       added++;
     }
     save(); rebuildIndex();
-    toast(`Đã thêm ${added} từ${skipped ? `, bỏ qua ${skipped} từ trùng` : ''}${bad ? `, ${bad} dòng sai định dạng` : ''}.`);
+    toast(`Đã thêm ${added} từ${skipped ? `, bỏ qua ${skipped} từ trùng` : ''}${bad ? `, ${bad} dòng sai` : ''}`);
     render();
   }
 
   // ------------------------------------------------------------------ view: Cài đặt
   function viewSettings(app) {
     const s = state.settings;
+    const sel = (key, opts) => `<select class="input" data-change="setting" data-key="${key}">${opts.map(([v, l]) => `<option value="${v}" ${s[key] === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    const chk = (key) => `<label class="switch"><input type="checkbox" data-change="setting" data-key="${key}" ${s[key] ? 'checked' : ''}><span class="sw"></span></label>`;
     app.innerHTML = `
-      <div class="page-head"><h1>⚙️ Cài đặt</h1></div>
-      <div class="panel">
-        <div class="setting"><div><div class="t">Số từ mới mỗi ngày</div><div class="d">Gợi ý cho mục tiêu 7.0: 15–20 từ/ngày. Mỗi từ mới sẽ kéo theo vài lượt ôn ở các ngày sau.</div></div>
-          <input class="input" type="number" min="0" max="100" style="width:90px" data-change="setting" data-key="newPerDay" value="${s.newPerDay}"></div>
-        <div class="setting"><div><div class="t">Cách học mặc định</div><div class="d">Dùng khi ôn danh sách, ôn chủ đề. Ở trang Hôm nay bạn luôn chọn được cả hai.</div></div>
-          <select class="input" data-change="setting" data-key="studyMode">
-            <option value="game" ${s.studyMode === 'game' ? 'selected' : ''}>🎮 Game (nhiều dạng bài / từ)</option>
-            <option value="flash" ${s.studyMode === 'flash' ? 'selected' : ''}>🃏 Lật thẻ</option>
-          </select></div>
-        <div class="setting"><div><div class="t">Dạng bài "Nghe rồi viết"</div><div class="d">Thêm lượt nghe phát âm rồi gõ lại từ (luyện Listening). Bật thì mỗi từ có 4 lượt, tắt thì 3 lượt.</div></div>
-          <input type="checkbox" data-change="setting" data-key="gameListen" ${s.gameListen ? 'checked' : ''}></div>
-        <div class="setting"><div><div class="t">Chiều thẻ / câu trắc nghiệm</div><div class="d">Anh → Việt giúp đọc hiểu. Việt → Anh giúp dùng từ khi Speaking/Writing.</div></div>
-          <select class="input" data-change="setting" data-key="direction">
-            <option value="en-vi" ${s.direction === 'en-vi' ? 'selected' : ''}>Anh → Việt</option>
-            <option value="vi-en" ${s.direction === 'vi-en' ? 'selected' : ''}>Việt → Anh</option>
-            <option value="mixed" ${s.direction === 'mixed' ? 'selected' : ''}>Trộn ngẫu nhiên</option>
-          </select></div>
-        <div class="setting"><div><div class="t">Tự động phát âm</div><div class="d">Đọc từ tiếng Anh khi thẻ hiện ra.</div></div>
-          <input type="checkbox" data-change="setting" data-key="autoSpeak" ${s.autoSpeak ? 'checked' : ''}></div>
-        <div class="setting"><div><div class="t">Giọng đọc</div><div class="d">IELTS dùng nhiều giọng Anh (UK, Úc...), nên luyện nghe cả hai.</div></div>
-          <select class="input" data-change="setting" data-key="accent">
-            <option value="en-GB" ${s.accent === 'en-GB' ? 'selected' : ''}>Anh – Anh (UK)</option>
-            <option value="en-US" ${s.accent === 'en-US' ? 'selected' : ''}>Anh – Mỹ (US)</option>
-            <option value="en-AU" ${s.accent === 'en-AU' ? 'selected' : ''}>Anh – Úc (AU)</option>
-          </select></div>
+      <div class="card-box">
+        <div class="setting"><span>Từ mới mỗi ngày</span>
+          <input class="input num" type="number" min="0" max="100" data-change="setting" data-key="newPerDay" value="${s.newPerDay}"></div>
+        <div class="setting"><span>Chiều câu hỏi</span>${sel('direction', [['en-vi', 'Anh → Việt'], ['vi-en', 'Việt → Anh'], ['mixed', 'Trộn']])}</div>
+        <div class="setting"><span>Bài "Nghe rồi viết"</span>${chk('gameListen')}</div>
+        <div class="setting"><span>Tự phát âm</span>${chk('autoSpeak')}</div>
+        <div class="setting"><span>Giọng đọc</span>${sel('accent', [['en-GB', 'Anh (UK)'], ['en-US', 'Mỹ (US)'], ['en-AU', 'Úc (AU)']])}</div>
       </div>
-      <div class="panel">
-        <h2>Sao lưu dữ liệu</h2>
-        <p class="small muted" style="margin-top:0">Tiến độ được lưu trong trình duyệt này. Nên xuất file sao lưu định kỳ (hoặc để chuyển sang máy khác).</p>
+      <h2 class="sec-title">Sao lưu</h2>
+      <div class="card-box">
         <div class="btn-row">
-          <button class="btn" data-action="export">⬇️ Xuất file sao lưu</button>
-          <label class="btn">⬆️ Nhập file sao lưu<input type="file" accept="application/json,.json" data-change="import" hidden></label>
-          <button class="btn btn-danger-text" data-action="reset-all">Xóa toàn bộ tiến độ</button>
+          <button class="btn" data-action="export">⬇️ Xuất file</button>
+          <label class="btn">⬆️ Nhập file<input type="file" accept="application/json,.json" data-change="import" hidden></label>
+          <button class="btn btn-ghost btn-danger-text" data-action="reset-all">Xóa tiến độ</button>
         </div>
       </div>
-      <p class="small muted">Bộ từ gốc: ${BUILTIN.length} từ thuộc ${TOPICS.length} chủ đề (Nhóm 1 + Nhóm 2). Phím tắt khi học: <kbd>Space</kbd> lật thẻ · <kbd>1</kbd>/<kbd>←</kbd> chưa thuộc · <kbd>2</kbd>/<kbd>→</kbd> đã thuộc · <kbd>S</kbd> phát âm · <kbd>Esc</kbd> thoát.</p>`;
+      <p class="small muted center kbd-hint">Phím tắt: <kbd>Space</kbd> lật · <kbd>1</kbd> <kbd>2</kbd> trả lời · <kbd>S</kbd> nghe · <kbd>Esc</kbd> thoát</p>`;
   }
 
   function exportData() {
@@ -1087,8 +1025,8 @@
     const { path } = route();
     const c = counts();
     $('#badge-learning').textContent = c.learning || '';
-    $('#badge-known').textContent = c.known || '';
-    document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === path));
+    const active = path === 'known' ? 'learning' : path;
+    document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === active));
   }
 
   function render() {
@@ -1114,7 +1052,9 @@
 
   // ------------------------------------------------------------------ sự kiện
   const actions = {
-    'start-daily': (el) => startDaily(el.dataset.mode),
+    'start-daily': () => startDaily(),
+    'set-mode': (el) => { state.settings.studyMode = el.dataset.mode; save(); render(); },
+    'review-known': () => startSession(shuffle(allWords().filter((w) => statusOf(w) === 'known')).slice(0, 20).map((w) => w.id), 'Ôn từ đã thuộc'),
     'g-choose': (el) => gameChoose(el.dataset.id),
     'g-next': () => gameNext(),
     'g-hint': () => gameHint(),
@@ -1137,7 +1077,7 @@
       startSession(shuffle(s.words.filter((w) => statusOf(w) !== 'new')).map((w) => w.id), 'Ôn chủ đề: ' + TOPIC_BY_ID[el.dataset.id].name);
     },
     'open-topic': (el) => { openTopic = openTopic === el.dataset.id ? null : el.dataset.id; render(); },
-    'flip': () => (session && session.flipped ? null : flip()),
+    'flip': () => flip(),
     'answer': (el) => answer(el.dataset.knew === '1'),
     'speak': (el, e) => { e.stopPropagation(); speak(el.dataset.text); },
     'end-session': () => endSession(),
@@ -1243,11 +1183,11 @@
       if (k === 's' || k === 'S') { e.preventDefault(); speak(getWord(t.id).word); }
       return;
     }
-    if (k === ' ' || k === 'Enter') {
+    if (k === ' ' || k === 'Enter' || k === 'ArrowUp' || k === 'ArrowDown') {
       e.preventDefault();
-      if (!session.flipped) flip();
-    } else if (session.flipped && (k === '1' || k === 'ArrowLeft')) { e.preventDefault(); answer(false); }
-    else if (session.flipped && (k === '2' || k === 'ArrowRight')) { e.preventDefault(); answer(true); }
+      if (!e.repeat) flip();
+    } else if (session.revealed && (k === '1' || k === 'ArrowLeft')) { e.preventDefault(); answer(false); }
+    else if (session.revealed && (k === '2' || k === 'ArrowRight')) { e.preventDefault(); answer(true); }
     else if (k === 's' || k === 'S') { e.preventDefault(); speak(getWord(currentId()).word); }
   });
 
