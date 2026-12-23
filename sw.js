@@ -1,6 +1,6 @@
 // Service worker: lưu sẵn toàn bộ app để dùng được khi không có mạng.
 // Khi sửa code, tăng số phiên bản bên dưới để điện thoại tải bản mới.
-const CACHE = 'ielts-vocab-v2';
+const CACHE = 'ielts-vocab-v3';
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/style.css',
   './js/vocab-data.js', './js/vocab-extra-1.js', './js/vocab-extra-2.js',

@@ -2,7 +2,8 @@
  *
  * Trạng thái một từ:
  *   new      — chưa học lần nào (chưa có trong state.progress)
- *   learning — "Chưa thuộc": ôn lại mỗi ngày cho tới khi nhớ
+ *   learning — "Chưa thuộc", có cấp 1 → 5. Mỗi lần nhớ đúng lên 1 cấp, sai giữ nguyên cấp.
+ *              Nhớ đúng ở cấp 5 → "Đã thuộc".
  *   known    — "Đã thuộc": vẫn được ôn lại theo khoảng cách tăng dần
  *              (1 → 3 → 7 → 14 → 30 → 60 → 120 ngày). Quên → quay về "Chưa thuộc".
  */
@@ -11,8 +12,8 @@
 
   const STORE_KEY = 'ielts-vocab-v1';
   const INTERVALS = [0, 1, 3, 7, 14, 30, 60, 120]; // số ngày theo "box"
-  const REQUEUE_GAP = 5;      // từ trả lời "Chưa thuộc" sẽ hiện lại sau 5 thẻ trong cùng phiên
-  const REQUEUE_MAX = 2;      // tối đa 2 lần lặp lại trong một phiên
+  const LEVELS = 5;          // số cấp của từ "Chưa thuộc"
+  const FORGOT_LEVEL = 3;    // từ "Đã thuộc" bị quên quay về "Chưa thuộc" ở cấp này
   const LIST_PAGE = 200;
   const POS_OPTIONS = ['n', 'v', 'adj', 'adv', 'prep', 'phrasal v', 'n. phr', 'v. phr', 'idiom', 'collocation', 'other'];
   const CUSTOM_TOPIC = { id: 'custom', name: 'Từ của tôi', group: 0, skills: 'Tự thêm' };
@@ -99,7 +100,9 @@
   function loadState() {
     try {
       const raw = localStorage.getItem(STORE_KEY);
-      return raw ? normalizeState(JSON.parse(raw)) : defaultState();
+      const s = raw ? normalizeState(JSON.parse(raw)) : defaultState();
+      for (const p of Object.values(s.progress)) if (p.status !== 'known' && !p.level) p.level = 1;
+      return s;
     } catch (e) {
       console.error('Không đọc được dữ liệu đã lưu', e);
       return defaultState();
@@ -158,36 +161,46 @@
     return { learning, known };
   }
 
-  /** Ghi nhận kết quả 1 thẻ. knew = true ("Đã thuộc") / false ("Chưa thuộc"). */
+  /** Ghi nhận kết quả 1 từ. knew = true (nhớ) / false (chưa nhớ).
+   *  Chưa thuộc: đúng → lên 1 cấp (không giới hạn số lần/ngày), đúng ở cấp 5 → Đã thuộc; sai → giữ cấp.
+   *  Đã thuộc: ôn đúng hạn → giãn lịch; quên → về Chưa thuộc cấp FORGOT_LEVEL. */
   function grade(w, knew) {
     const t = today();
     const p = state.progress[w.id];
     const isNew = !p;
-    const np = p ? { ...p } : { status: 'learning', box: 0, due: t, seen: 0, lapses: 0, added: t };
+    const np = p ? { ...p } : { status: 'learning', level: 1, box: 0, due: t, seen: 0, lapses: 0, added: t };
     np.seen = (np.seen || 0) + 1;
     np.last = t;
-    if (knew) {
-      if (isNew) {
-        // Biết ngay từ lần đầu → đã thuộc, gặp lại sau 3 ngày
+    delete np.failedOn;
+    if (np.status !== 'known') {
+      np.status = 'learning';
+      np.level = np.level || 1;
+      if (knew && np.level >= LEVELS) {
         Object.assign(np, { status: 'known', box: 2, due: addDays(t, INTERVALS[2]) });
-      } else if (np.status === 'learning') {
-        if (np.failedOn === t) {
-          // Vừa quên trong hôm nay → nhớ ngắn hạn, mai kiểm tra lại rồi mới tính là thuộc
-          np.due = addDays(t, 1);
-        } else {
-          Object.assign(np, { status: 'known', box: 1, due: addDays(t, INTERVALS[1]) });
-        }
-      } else if (np.due <= t) {
-        // Ôn đúng hạn → giãn khoảng cách
+        delete np.level;
+      } else {
+        if (knew) np.level++;
+        np.due = addDays(t, 1);
+      }
+    } else if (knew) {
+      if (np.due <= t) {
         np.box = Math.min((np.box || 1) + 1, INTERVALS.length - 1);
         np.due = addDays(t, INTERVALS[np.box]);
       } // ôn sớm hơn hạn: giữ nguyên lịch
     } else {
-      if (np.status === 'known') np.lapses = (np.lapses || 0) + 1;
-      Object.assign(np, { status: 'learning', box: 0, due: addDays(t, 1), failedOn: t });
+      np.lapses = (np.lapses || 0) + 1;
+      Object.assign(np, { status: 'learning', level: FORGOT_LEVEL, box: 0, due: addDays(t, 1) });
     }
     state.progress[w.id] = np;
     if (isNew) state.daily.newCount++; else state.daily.reviewCount++;
+    if (session && !knew) session.wrong.add(w.id);
+  }
+
+  const levelOf = (id) => { const p = state.progress[id]; return !p ? 0 : p.status === 'known' ? LEVELS + 1 : (p.level || 1); };
+  function levelDots(level) {
+    let h = '';
+    for (let i = 1; i <= LEVELS; i++) h += `<i class="${i <= level ? 'on' : ''}"></i>`;
+    return `<span class="lv" title="Cấp ${level}/${LEVELS}">${h}</span>`;
   }
 
   function setStatus(id, status) {
@@ -195,9 +208,9 @@
     const p = state.progress[id] || { seen: 0, lapses: 0, added: t };
     if (status === 'known') {
       Object.assign(p, { status: 'known', box: 2, due: addDays(t, INTERVALS[2]) });
-      delete p.failedOn;
+      delete p.failedOn; delete p.level;
     } else {
-      Object.assign(p, { status: 'learning', box: 0, due: t });
+      Object.assign(p, { status: 'learning', level: 1, box: 0, due: t });
     }
     state.progress[id] = p;
     save();
@@ -241,8 +254,8 @@
     mode = mode || state.settings.studyMode || 'game';
     ids = [...new Set(ids.filter((id) => wordIndex.has(id)))];
     if (!ids.length) { toast('Không có từ nào để học.'); return; }
-    session = { mode, title, pos: 0, unique: ids, startStatus: {}, done: false };
-    for (const id of ids) session.startStatus[id] = statusOf(getWord(id));
+    session = { mode, title, pos: 0, unique: ids, startStatus: {}, startLevel: {}, wrong: new Set(), done: false };
+    for (const id of ids) { session.startStatus[id] = statusOf(getWord(id)); session.startLevel[id] = levelOf(id); }
     if (mode === 'game') {
       session.stages = gameStages();
       session.tasks = buildGameTasks(ids, session.stages);
@@ -253,7 +266,6 @@
       const dir = state.settings.direction;
       session.queue = ids.slice();
       session.flipped = false;
-      session.requeued = {};
       session.dirs = {};
       for (const id of ids) session.dirs[id] = dir === 'mixed' ? (Math.random() < 0.5 ? 'en-vi' : 'vi-en') : dir;
     }
@@ -295,14 +307,7 @@
     if (!session || session.done || !session.revealed) return;
     const id = currentId();
     const w = getWord(id);
-    grade(w, knew);
-    if (!knew) {
-      const c = session.requeued[id] || 0;
-      if (c < REQUEUE_MAX) {
-        session.requeued[id] = c + 1;
-        session.queue.splice(Math.min(session.queue.length, session.pos + 1 + REQUEUE_GAP), 0, id);
-      }
-    }
+    grade(w, knew); // mỗi từ chỉ lướt qua 1 lần trong phiên lật thẻ
     bumpStreak();
     save();
     session.pos++;
@@ -323,10 +328,12 @@
       <div class="c-meta">${w.pos ? `<span class="pos">${esc(w.pos)}</span>` : ''}${w.ipa ? `<span class="ipa">/${esc(w.ipa)}/</span>` : ''}</div>`;
     const meaning = `<div class="c-meaning">${esc(w.meaning)}</div>`;
     const example = w.example ? `<div class="c-example">“${highlight(w.example, w.word)}”</div>` : '';
+    const lv = session.startLevel[w.id];
+    const badge = `<div class="card-lv">${lv === 0 ? '<span class="tag new">Mới</span>' : lv > LEVELS ? '<span class="tag known">Ôn tập</span>' : levelDots(lv)}</div>`;
     if (dir === 'vi-en') {
-      return { front: meaning, back: speakBtn + wordBlock + '<hr>' + meaning + example };
+      return { front: badge + meaning, back: badge + speakBtn + wordBlock + '<hr>' + meaning + example };
     }
-    return { front: speakBtn + wordBlock, back: speakBtn + wordBlock + '<hr>' + meaning + example };
+    return { front: badge + speakBtn + wordBlock, back: badge + speakBtn + wordBlock + '<hr>' + meaning + example };
   }
 
   function answerButtons() {
@@ -368,20 +375,23 @@
   }
 
   function renderSummary(app) {
-    let known = 0;
-    const missed = [];
+    let known = 0, learning = 0, ups = 0;
     for (const id of session.unique) {
-      if (state.progress[id]?.status === 'known') known++; else missed.push(id);
+      const now = levelOf(id);
+      if (now > LEVELS) known++; else learning++;
+      if (now > session.startLevel[id] && session.startLevel[id] > 0) ups++;
     }
+    const wrong = [...session.wrong].filter((id) => wordIndex.has(id));
     app.innerHTML = `<div class="session"><div class="card-box summary">
       <div class="big">🎉</div>
       <h2>Hoàn thành!</h2>
       <div class="summary-grid">
         <div><div class="v green">${known}</div><div class="l">Đã thuộc</div></div>
-        <div><div class="v red">${missed.length}</div><div class="l">Chưa thuộc</div></div>
+        <div><div class="v amber">${learning}</div><div class="l">Chưa thuộc</div></div>
       </div>
+      ${ups ? `<p class="muted summary-ups">⬆ ${ups} từ lên cấp</p>` : ''}
       <div class="summary-actions">
-        ${missed.length ? `<button class="btn" data-action="retry-missed" data-mode="${session.mode}" data-ids="${esc(missed.join('\n'))}">Luyện lại ${missed.length} từ sai</button>` : ''}
+        ${wrong.length ? `<button class="btn" data-action="retry-missed" data-mode="${session.mode}" data-ids="${esc(wrong.join('\n'))}">Luyện lại ${wrong.length} từ sai</button>` : ''}
         <button class="btn btn-primary" data-action="end-session">Xong <kbd>Enter</kbd></button>
       </div>
     </div></div>`;
@@ -726,7 +736,7 @@
   }
 
   // ------------------------------------------------------------------ view: Sổ từ (Chưa thuộc / Đã thuộc)
-  const listFilter = { learning: { q: '', topic: '', limit: LIST_PAGE }, known: { q: '', topic: '', limit: LIST_PAGE } };
+  const listFilter = { learning: { q: '', topic: '', level: 0, limit: LIST_PAGE }, known: { q: '', topic: '', level: 0, limit: LIST_PAGE } };
 
   function listWords(kind) {
     const f = listFilter[kind];
@@ -734,8 +744,11 @@
     return allWords()
       .filter((w) => statusOf(w) === kind)
       .filter((w) => !f.topic || w.topic === f.topic)
+      .filter((w) => !f.level || levelOf(w.id) === f.level)
       .filter((w) => !q || norm(w.word).includes(q) || norm(w.meaning).includes(q))
-      .sort((a, b) => (state.progress[a.id].due || '').localeCompare(state.progress[b.id].due || '') || a.word.localeCompare(b.word));
+      .sort((a, b) => kind === 'learning'
+        ? levelOf(a.id) - levelOf(b.id) || a.word.localeCompare(b.word)
+        : (state.progress[a.id].due || '').localeCompare(state.progress[b.id].due || '') || a.word.localeCompare(b.word));
   }
 
   function topicOptions(selected, { includeAll = false, onlyUsed = null } = {}) {
@@ -760,8 +773,18 @@
         <select class="input" data-change="list-topic" data-kind="${kind}">${topicOptions(f.topic, { includeAll: true, onlyUsed: used })}</select>
         <button class="btn btn-primary" data-action="cram-list" data-kind="${kind}">▶ Ôn</button>
       </div>
+      ${kind === 'learning' ? levelChips() : ''}
       <div id="list-body"></div>`;
     renderListBody(kind);
+  }
+
+  function levelChips() {
+    const cnt = Array(LEVELS + 1).fill(0);
+    for (const w of allWords()) if (statusOf(w) === 'learning') cnt[levelOf(w.id)]++;
+    const cur = listFilter.learning.level;
+    let h = `<button class="chip ${cur ? '' : 'on'}" data-action="list-level" data-level="0">Tất cả</button>`;
+    for (let i = 1; i <= LEVELS; i++) h += `<button class="chip ${cur === i ? 'on' : ''}" data-action="list-level" data-level="${i}">Cấp ${i} <em>${cnt[i]}</em></button>`;
+    return `<div class="chips">${h}</div>`;
   }
 
   function renderListBody(kind) {
@@ -786,6 +809,7 @@
           <b>${esc(w.word)}</b>
           ${w.ipa ? `<span class="ipa">/${esc(w.ipa)}/</span>` : ''}
           <button class="icon-btn" data-action="speak" data-text="${esc(w.word)}" title="Phát âm">🔊</button>
+          ${kind === 'learning' ? levelDots(levelOf(w.id)) : ''}
         </div>
         <div class="row-mean">${esc(w.meaning)}</div>
         ${w.example ? `<div class="row-ex">${highlight(w.example, w.word)}</div>` : ''}
@@ -917,7 +941,7 @@
     const id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const w = { id, word: word.trim(), pos: pos.trim(), ipa: ipa.trim().replace(/^\/|\/$/g, ''), meaning: meaning.trim(), definition: definition.trim(), example: example.trim(), topic: TOPIC_BY_ID[topic] ? topic : 'custom', custom: true, createdAt: t };
     state.custom.push(w);
-    state.progress[id] = { status: 'learning', box: 0, due: t, seen: 0, lapses: 0, added: t };
+    state.progress[id] = { status: 'learning', level: 1, box: 0, due: t, seen: 0, lapses: 0, added: t };
     return w;
   }
 
@@ -1102,6 +1126,7 @@
       save(); rebuildIndex();
       if (location.hash.includes('edit=')) location.hash = '#/add'; else render();
     },
+    'list-level': (el) => { listFilter.learning.level = Number(el.dataset.level); listFilter.learning.limit = LIST_PAGE; render(); },
     'list-more': (el) => { listFilter[el.dataset.kind].limit += LIST_PAGE; renderListBody(el.dataset.kind); },
     'bulk-add': (el, e) => { e.preventDefault(); bulkAdd(); },
     'export': () => exportData(),

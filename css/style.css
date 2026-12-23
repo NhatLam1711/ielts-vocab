@@ -205,6 +205,8 @@ body.in-session .view { padding-top: 20px; }
 .summary-grid .v.green { color: var(--green); }
 .summary-grid .v.red { color: var(--red); }
 .summary-grid .l { color: var(--muted); font-size: 13px; }
+.summary-grid .v.amber { color: var(--amber); }
+.summary-ups { margin: -8px 0 20px; font-weight: 600; color: var(--primary); }
 .summary-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
 
 /* ---------- Game ---------- */
@@ -269,6 +271,22 @@ body.in-session .view { padding-top: 20px; }
 .fb-def { color: var(--muted); font-size: 14px; }
 .fb-ex { font-style: italic; font-size: 14px; color: var(--muted); }
 .feedback .btn { margin-top: 8px; }
+
+/* ---------- Cấp 1–5 ---------- */
+.lv { display: inline-flex; gap: 3px; align-items: center; }
+.lv i { width: 7px; height: 7px; border-radius: 50%; background: var(--border); }
+.lv i.on { background: var(--amber); }
+.card-lv { position: absolute; top: 16px; left: 18px; display: flex; }
+.card-lv .lv i { width: 9px; height: 9px; }
+.tag { font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 99px; }
+.tag.known { background: var(--green-soft); color: var(--green); }
+.chips { display: flex; gap: 6px; margin: -2px 0 12px; overflow-x: auto; scrollbar-width: none; }
+.chip {
+  flex-shrink: 0; border: 1px solid var(--border); background: var(--surface); border-radius: 99px;
+  padding: 4px 12px; font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer;
+}
+.chip em { font-style: normal; font-weight: 500; opacity: .75; margin-left: 2px; }
+.chip.on { background: var(--text); border-color: var(--text); color: #fff; }
 
 /* ---------- Sổ từ ---------- */
 .tabs { display: flex; background: var(--surface-2); border-radius: 14px; padding: 4px; margin-bottom: 14px; }
